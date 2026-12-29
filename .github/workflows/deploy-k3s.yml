@@ -1,3 +1,4 @@
+
 name: Deploy Sonali ERP to K3s
 
 on:
@@ -12,93 +13,341 @@ concurrency:
 
 jobs:
   deploy:
-    name: Deploy Application
+    name: Selective Application Deployment
     runs-on: self-hosted
 
     env:
       KUBECONFIG: /home/github-runner/.kube/config
+      NAMESPACE: sonali
 
     steps:
+
+      # =====================================================
+      # 1. CHECKOUT REPOSITORY
+      # =====================================================
+
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+
+      # =====================================================
+      # 2. VERIFY KUBERNETES CONNECTION
+      # =====================================================
+
       - name: Verify Kubernetes Connection
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
+
+          echo "========== KUBERNETES CONNECTION =========="
+
           kubectl cluster-info
-          kubectl get nodes
-          kubectl get deployments -n sonali
+
+          echo
+          echo "========== KUBERNETES NODES =========="
+
+          kubectl get nodes -o wide
+
+          echo
+          echo "========== VERIFY NODE READINESS =========="
+
+          kubectl wait \
+            --for=condition=Ready \
+            nodes \
+            --all \
+            --timeout=120s
+
+
+      # =====================================================
+      # 3. VERIFY REQUIRED NAMESPACES
+      # =====================================================
+
+      - name: Verify Required Namespaces
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "========== VERIFY REQUIRED NAMESPACES =========="
+
+          for namespace in infrastructure sonali; do
+
+            if kubectl get namespace "$namespace" >/dev/null 2>&1; then
+              echo "SUCCESS: Namespace '$namespace' exists."
+            else
+              echo "ERROR: Required namespace '$namespace' does not exist."
+              exit 1
+            fi
+
+          done
+
+          echo
+          echo "Namespace validation completed."
+
+
+      # =====================================================
+      # 4. VERIFY EXISTING APPLICATION DEPLOYMENTS
+      # =====================================================
+
+      - name: Verify Existing Application Deployments
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "========== VERIFY APPLICATION DEPLOYMENTS =========="
+
+          for deployment in \
+            sonali-angular \
+            sonali-api \
+            sonali-gateway
+          do
+
+            echo
+            echo "Checking deployment: $deployment"
+
+            kubectl get deployment "$deployment" \
+              -n "$NAMESPACE"
+
+            echo "Checking existing rollout health..."
+
+            kubectl rollout status \
+              "deployment/$deployment" \
+              -n "$NAMESPACE" \
+              --timeout=180s
+
+          done
+
+          echo
+          echo "All existing application deployments are healthy."
+
+
+      # =====================================================
+      # 5. VALIDATE ALL APPLICATION MANIFESTS
+      # =====================================================
 
       - name: Validate Application Manifests
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          for file in \
-            03-application/sonali-angular-config.yaml \
-            03-application/sonali-angular-service.yaml \
-            03-application/sonali-angular-deployment.yaml \
-            03-application/sonali-api-config.yaml \
-            03-application/sonali-api-service.yaml \
-            03-application/sonali-api-deployment.yaml \
-            03-application/sonali-gateway-service.yaml \
+          echo "========== VALIDATE APPLICATION MANIFESTS =========="
+
+          files=(
+            03-application/sonali-angular-config.yaml
+            03-application/sonali-angular-service.yaml
+            03-application/sonali-angular-deployment.yaml
+            03-application/sonali-api-config.yaml
+            03-application/sonali-api-service.yaml
+            03-application/sonali-api-deployment.yaml
+            03-application/sonali-gateway-service.yaml
             03-application/sonali-gateway-deployment.yaml
-          do
-            echo "Validating $file"
-            kubectl apply --dry-run=server -f "$file"
-          done
+          )
 
-      - name: Review Deployment Changes
-        run: |
-          set +e
+          for file in "${files[@]}"; do
 
-          for file in \
-            03-application/sonali-angular-config.yaml \
-            03-application/sonali-angular-service.yaml \
-            03-application/sonali-angular-deployment.yaml \
-            03-application/sonali-api-config.yaml \
-            03-application/sonali-api-service.yaml \
-            03-application/sonali-api-deployment.yaml \
-            03-application/sonali-gateway-service.yaml \
-            03-application/sonali-gateway-deployment.yaml
-          do
-            echo "Reviewing $file"
-            kubectl diff -f "$file"
-            result=$?
-
-            if [ "$result" -gt 1 ]; then
-              exit "$result"
+            if [[ ! -f "$file" ]]; then
+              echo "ERROR: Manifest not found: $file"
+              exit 1
             fi
+
+            echo
+            echo "Validating: $file"
+
+            kubectl apply \
+              --dry-run=server \
+              -f "$file"
+
           done
 
-      - name: Apply Application Manifests
+          echo
+          echo "All eight application manifests are valid."
+
+
+      # =====================================================
+      # 6. COMPARE IMAGES AND DEPLOY ONLY CHANGED IMAGES
+      # =====================================================
+
+      - name: Compare Images and Deploy Changed Applications
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          kubectl apply -f 03-application/sonali-angular-config.yaml
-          kubectl apply -f 03-application/sonali-angular-service.yaml
-          kubectl apply -f 03-application/sonali-angular-deployment.yaml
+          echo "========== IMAGE COMPARISON =========="
 
-          kubectl apply -f 03-application/sonali-api-config.yaml
-          kubectl apply -f 03-application/sonali-api-service.yaml
-          kubectl apply -f 03-application/sonali-api-deployment.yaml
+          declare -A deployment_status
 
-          kubectl apply -f 03-application/sonali-gateway-service.yaml
-          kubectl apply -f 03-application/sonali-gateway-deployment.yaml
+          deploy_application() {
 
-      - name: Wait for Application Rollouts
-        run: |
-          set -e
+            local deployment="$1"
+            local manifest="$2"
 
-          kubectl rollout status deployment/sonali-angular \
-            -n sonali --timeout=180s
+            echo
+            echo "============================================"
+            echo "APPLICATION: $deployment"
+            echo "MANIFEST: $manifest"
+            echo "============================================"
 
-          kubectl rollout status deployment/sonali-api \
-            -n sonali --timeout=180s
+            # Extract desired container names and images
+            mapfile -t desired_containers < <(
+              kubectl create \
+                --dry-run=client \
+                -f "$manifest" \
+                -o jsonpath='{range .spec.template.spec.containers[*]}{.name}{"="}{.image}{"\n"}{end}'
+            )
 
-          kubectl rollout status deployment/sonali-gateway \
-            -n sonali --timeout=180s
+            if [[ ${#desired_containers[@]} -eq 0 ]]; then
+              echo "ERROR: No containers found in $manifest"
+              return 1
+            fi
+
+            local image_args=()
+            local changed=0
+
+            for item in "${desired_containers[@]}"; do
+
+              local container="${item%%=*}"
+              local desired_image="${item#*=}"
+
+              if [[ -z "$container" || -z "$desired_image" || "$item" != *"="* ]]; then
+                echo "ERROR: Invalid container image definition: $item"
+                return 1
+              fi
+
+              # Get the current live image from Kubernetes
+              local live_image
+
+              live_image=$(kubectl get deployment "$deployment" \
+                -n "$NAMESPACE" \
+                -o "jsonpath={.spec.template.spec.containers[?(@.name==\"${container}\")].image}")
+
+              if [[ -z "$live_image" ]]; then
+                echo "ERROR: Container '$container' not found in live deployment."
+                return 1
+              fi
+
+              echo
+              echo "Container: $container"
+              echo "Git Image:  $desired_image"
+              echo "Live Image: $live_image"
+
+              if [[ "$desired_image" != "$live_image" ]]; then
+
+                echo "RESULT: IMAGE CHANGED"
+
+                image_args+=("$container=$desired_image")
+                changed=1
+
+              else
+
+                echo "RESULT: IMAGE UNCHANGED"
+
+              fi
+
+            done
+
+            # Skip deployment if all images are unchanged
+            if [[ "$changed" -eq 0 ]]; then
+
+              echo
+              echo "SKIPPING: No image changes detected."
+
+              deployment_status["$deployment"]="SKIPPED - IMAGE UNCHANGED"
+
+              return 0
+
+            fi
+
+            # Update only the changed container image fields
+            echo
+            echo "========== UPDATE APPLICATION IMAGE =========="
+
+            kubectl set image \
+              "deployment/$deployment" \
+              -n "$NAMESPACE" \
+              "${image_args[@]}"
+
+            # Wait for the new rollout
+            echo
+            echo "========== WAIT FOR ROLLOUT =========="
+
+            kubectl rollout status \
+              "deployment/$deployment" \
+              -n "$NAMESPACE" \
+              --timeout=180s
+
+            deployment_status["$deployment"]="DEPLOYED - IMAGE CHANGED"
+
+            echo
+            echo "SUCCESS: $deployment deployed successfully."
+
+          }
+
+          # Deploy Angular only if its image changed
+          deploy_application \
+            sonali-angular \
+            03-application/sonali-angular-deployment.yaml
+
+          # Deploy API only if its image changed
+          deploy_application \
+            sonali-api \
+            03-application/sonali-api-deployment.yaml
+
+          # Deploy Gateway only if its image changed
+          deploy_application \
+            sonali-gateway \
+            03-application/sonali-gateway-deployment.yaml
+
+          # Save deployment results for the summary step
+          {
+            echo "ANGULAR_STATUS=${deployment_status[sonali-angular]}"
+            echo "API_STATUS=${deployment_status[sonali-api]}"
+            echo "GATEWAY_STATUS=${deployment_status[sonali-gateway]}"
+          } >> "$GITHUB_ENV"
+
+
+      # =====================================================
+      # 7. DEPLOYMENT SUMMARY
+      # =====================================================
 
       - name: Deployment Summary
         if: always()
+        shell: bash
         run: |
-          kubectl get deployments,pods,services -n sonali
+          echo "============================================"
+          echo "       SONALI ERP DEPLOYMENT SUMMARY"
+          echo "============================================"
+
+          echo
+          echo "========== APPLICATION DEPLOYMENTS =========="
+
+          kubectl get deployments \
+            -n sonali \
+            -o wide || true
+
+          echo
+          echo "========== APPLICATION PODS =========="
+
+          kubectl get pods \
+            -n sonali \
+            -o wide || true
+
+          echo
+          echo "========== APPLICATION SERVICES =========="
+
+          kubectl get services \
+            -n sonali || true
+
+          echo
+          echo "========== DEPLOYMENT RESULT =========="
+
+          echo "Angular: ${ANGULAR_STATUS:-NOT COMPLETED}"
+          echo "API: ${API_STATUS:-NOT COMPLETED}"
+          echo "Gateway: ${GATEWAY_STATUS:-NOT COMPLETED}"
+
+          echo
+          echo "========== INFRASTRUCTURE STATUS =========="
+
+          kubectl get deployments,pods,pvc \
+            -n infrastructure || true
+
+          echo
+          echo "========== SUMMARY COMPLETED =========="
