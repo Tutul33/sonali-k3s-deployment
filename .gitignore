@@ -1,0 +1,50 @@
+cd /mnt/d/sonali-k3s-deployment
+
+cat > .gitignore <<'EOF'
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+*.credentials
+*.secret
+secrets/
+secrets-*.yaml
+*-secret.yaml
+*-secrets.yaml
+
+# Kubernetes local configuration
+kubeconfig
+kubeconfig.*
+*.kubeconfig
+
+# Database backups and data
+*.bak
+*.mdf
+*.ldf
+*.trn
+*.db
+*.sqlite
+
+# Certificates and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Temporary files
+*.tmp
+*.log
+*.swp
+*.swo
+*~
+
+# IDE and editor files
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+EOF
+.zip

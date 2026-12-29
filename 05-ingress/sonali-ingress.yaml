@@ -1,0 +1,18 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sonali-ingress
+  namespace: sonali
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: sonali.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sonali-gateway
+                port:
+                  number: 80
