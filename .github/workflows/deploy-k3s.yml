@@ -1,0 +1,106 @@
+name: Deploy Sonali ERP to K3s
+
+on:
+  push:
+    branches:
+      - master
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonali-k3s-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy Application
+    runs-on: self-hosted
+
+    env:
+      KUBECONFIG: /home/github-runner/.kube/config
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify Kubernetes Connection
+        run: |
+          kubectl cluster-info
+          kubectl get nodes
+          kubectl get deployments -n sonali
+
+      - name: Validate Application Manifests
+        run: |
+          set -e
+
+          for file in \
+            03-application/sonali-angular-config.yaml \
+            03-application/sonali-angular-service.yaml \
+            03-application/sonali-angular-deployment.yaml \
+            03-application/sonali-api-config.yaml \
+            03-application/sonali-api-service.yaml \
+            03-application/sonali-api-deployment.yaml \
+            03-application/sonali-gateway-service.yaml \
+            03-application/sonali-gateway-deployment.yaml
+          do
+            echo "Validating $file"
+            kubectl apply --dry-run=server -f "$file"
+          done
+
+      - name: Review Deployment Changes
+        run: |
+          set +e
+
+          for file in \
+            03-application/sonali-angular-config.yaml \
+            03-application/sonali-angular-service.yaml \
+            03-application/sonali-angular-deployment.yaml \
+            03-application/sonali-api-config.yaml \
+            03-application/sonali-api-service.yaml \
+            03-application/sonali-api-deployment.yaml \
+            03-application/sonali-gateway-service.yaml \
+            03-application/sonali-gateway-deployment.yaml
+          do
+            kubectl diff -f "$file"
+            result=$?
+
+            if [ "$result" -gt 1 ]; then
+              exit "$result"
+            fi
+          done
+
+      - name: Apply Application Manifests
+        run: |
+          set -e
+
+          kubectl apply -f 03-application/sonali-angular-config.yaml
+          kubectl apply -f 03-application/sonali-angular-service.yaml
+          kubectl apply -f 03-application/sonali-angular-deployment.yaml
+
+          kubectl apply -f 03-application/sonali-api-config.yaml
+          kubectl apply -f 03-application/sonali-api-service.yaml
+          kubectl apply -f 03-application/sonali-api-deployment.yaml
+
+          kubectl apply -f 03-application/sonali-gateway-service.yaml
+          kubectl apply -f 03-application/sonali-gateway-deployment.yaml
+
+      - name: Wait for Application Rollouts
+        run: |
+          set -e
+
+          kubectl rollout status deployment/sonali-angular \
+            -n sonali --timeout=180s
+
+          kubectl rollout status deployment/sonali-api \
+            -n sonali --timeout=180s
+
+          kubectl rollout status deployment/sonali-gateway \
+            -n sonali --timeout=180s
+
+      - name: Deployment Summary
+        if: always()
+        run: |
+          kubectl get deployments,pods,services -n sonali
