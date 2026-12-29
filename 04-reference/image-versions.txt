@@ -1,0 +1,8 @@
+# Captured runtime image versions
+# API and Angular use immutable digests from the live K3s image IDs.
+# Gateway uses the captured immutable digest as well.
+sonali-api: tutulchakma/sonali-api:latest@sha256:565d27e43c3d1aaf15a2456764f831fe7f8312804a6aeecc29a8de72f78da718
+sonali-angular: tutulchakma/sonalierp-ext-sol-app:latest@sha256:8bdce2b536b2f443a73afba209f8c26ec3d0d83ba24ca316cc26ab1dd0dcfef4
+sonali-gateway: tutulchakma/sonali-gateway:1.0@sha256:02b1c1586e043b87365b09788d5cd11f0eb31bcde587e38a47527754b7638089
+sqlserver: mcr.microsoft.com/mssql/server:2022-latest
+redis: redis:7.4-alpine

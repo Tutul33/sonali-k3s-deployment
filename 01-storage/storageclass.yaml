@@ -1,0 +1,9 @@
+# K3s local-path provisioner must already be installed.
+# Retain prevents automatic PV reclamation; it is NOT a backup.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-path-retain
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer

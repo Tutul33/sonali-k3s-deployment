@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: api-reports-pvc
+  namespace: sonali
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: local-path-retain
+  resources:
+    requests:
+      storage: 5Gi
+  volumeMode: Filesystem

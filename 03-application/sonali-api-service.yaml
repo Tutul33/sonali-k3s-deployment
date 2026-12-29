@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sonali-api
+  namespace: sonali
+  labels:
+    app: sonali-api
+spec:
+  type: ClusterIP
+  selector:
+    app: sonali-api
+  ports:
+  - name: http
+    port: 9090
+    targetPort: 8080
+    protocol: TCP

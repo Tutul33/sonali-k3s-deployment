@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sonali-angular-config
+  namespace: sonali
+data:
+  config.json: "{\n  \"ApiUrl\": \"/api/\",\n  \"FileUrl\": \"/uploads/\",\n  \"ApiHost\": \"/\"\n}\n"

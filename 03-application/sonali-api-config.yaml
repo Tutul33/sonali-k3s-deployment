@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sonali-api-config
+  namespace: sonali
+data:
+  ASPNETCORE_ENVIRONMENT: Production
+  AllowedHosts: '*'
+  Cors__AllowedOrigins__0: http://localhost:4200
+  Cors__AllowedOrigins__1: http://localhost:9191
+  Cors__AllowedOrigins__2: http://localhost:18080
+  FileUpload__AllowedExtensions__0: .pdf
+  FileUpload__AllowedExtensions__1: .png
+  FileUpload__AllowedExtensions__2: .jpg
+  FileUpload__AllowedExtensions__3: .jpeg
+  FileUpload__AllowedExtensions__4: .xls
+  FileUpload__AllowedExtensions__5: .xlsx
+  FileUpload__BasePath: /app/data/uploads
+  FileUpload__FileDeleteDelayInSeconds: '5'
+  FileUpload__MaxFileSizeMB: '10'
+  Jwt__Audience: SonaliUsers
+  Jwt__ExpireMinutes: '60'
+  Jwt__Issuer: SonaliAPI
+  ReportFile__BasePath: /app/data/reports
+  TempFileCleanup__FileAgeMinutes: '5'
+  TempFileCleanup__ScanIntervalSeconds: '60'
