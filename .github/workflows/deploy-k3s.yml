@@ -4,8 +4,6 @@ name: Build and Deploy Sonali ERP to K3s
 on:
   workflow_dispatch:
 
-  # This trigger runs when the deployment repository changes.
-  # Source repository pushes need a separate trigger, explained below.
   push:
     branches:
       - master
@@ -21,6 +19,7 @@ jobs:
   build-and-deploy:
     name: Build Images and Deploy to K3s
     runs-on: [self-hosted, Linux, X64, deployment]
+    timeout-minutes: 45
 
     env:
       KUBECONFIG: /home/github-runner/.kube/config
@@ -28,14 +27,59 @@ jobs:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
 
     steps:
+
       # --------------------------------------------------
       # 1. Checkout deployment repository
       # --------------------------------------------------
       - name: Checkout Deployment Repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # --------------------------------------------------
-      # 2. Checkout Angular source
+      # 2. Verify source repository access
+      # --------------------------------------------------
+      - name: Verify Source Repository Access
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::SOURCE_REPO_TOKEN is missing."
+            exit 1
+          fi
+
+          for repo in \
+            Tutul33/DemoFrontEnd \
+            Tutul33/DemoAPI \
+            Tutul33/Sonali.Gateway
+          do
+            echo
+            echo "Checking repository: $repo"
+
+            status=$(curl -sS \
+              -o /dev/null \
+              -w "%{http_code}" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              https://api.github.com/repos/$repo)
+
+            if [[ "$status" != "200" ]]; then
+              echo "::error::Cannot access $repo (HTTP $status)"
+              echo "Check token repository access and permissions."
+              exit 1
+            fi
+
+            echo "Access verified: $repo"
+          done
+
+          echo
+          echo "All source repositories are accessible."
+
+      # --------------------------------------------------
+      # 3. Checkout Angular source
       # --------------------------------------------------
       - name: Checkout Angular Repository
         uses: actions/checkout@v4
@@ -47,7 +91,7 @@ jobs:
           persist-credentials: false
 
       # --------------------------------------------------
-      # 3. Checkout API source
+      # 4. Checkout API source
       # --------------------------------------------------
       - name: Checkout API Repository
         uses: actions/checkout@v4
@@ -59,7 +103,7 @@ jobs:
           persist-credentials: false
 
       # --------------------------------------------------
-      # 4. Checkout Gateway source
+      # 5. Checkout Gateway source
       # --------------------------------------------------
       - name: Checkout Gateway Repository
         uses: actions/checkout@v4
@@ -71,7 +115,7 @@ jobs:
           persist-credentials: false
 
       # --------------------------------------------------
-      # 5. Verify build environment
+      # 6. Verify Docker and Kubernetes environment
       # --------------------------------------------------
       - name: Verify Docker and Kubernetes
         shell: bash
@@ -93,11 +137,58 @@ jobs:
           kubectl get namespace sonali
 
           echo
-          echo "========== EXISTING DEPLOYMENTS =========="
-          kubectl get deployments -n sonali
+          echo "========== APPLICATION DEPLOYMENTS =========="
+          kubectl get deployments -n "$NAMESPACE"
+
+          echo
+          echo "========== INFRASTRUCTURE =========="
+          kubectl get pods,pvc -n infrastructure
 
       # --------------------------------------------------
-      # 6. Verify Docker Hub credentials
+      # 7. Validate source files and Dockerfiles
+      # --------------------------------------------------
+      - name: Validate Source Repositories
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "========== SOURCE DIRECTORIES =========="
+
+          for directory in \
+            source/angular \
+            source/api \
+            source/gateway
+          do
+            if [[ ! -d "$directory" ]]; then
+              echo "::error::Source directory missing: $directory"
+              exit 1
+            fi
+
+            echo "Verified: $directory"
+          done
+
+          echo
+          echo "========== DOCKERFILES =========="
+
+          ANGULAR_DOCKERFILE="source/angular/Dockerfile"
+          API_DOCKERFILE="source/api/Dockerfile"
+          GATEWAY_DOCKERFILE="source/gateway/Sonali.Gateway/Dockerfile"
+
+          for dockerfile in \
+            "$ANGULAR_DOCKERFILE" \
+            "$API_DOCKERFILE" \
+            "$GATEWAY_DOCKERFILE"
+          do
+            if [[ ! -f "$dockerfile" ]]; then
+              echo "::error::Dockerfile not found: $dockerfile"
+              exit 1
+            fi
+
+            echo "Verified: $dockerfile"
+          done
+
+      # --------------------------------------------------
+      # 8. Login to Docker Hub
       # --------------------------------------------------
       - name: Login to Docker Hub
         shell: bash
@@ -107,12 +198,12 @@ jobs:
           set -euo pipefail
 
           if [[ -z "$DOCKERHUB_USERNAME" ]]; then
-            echo "ERROR: DOCKERHUB_USERNAME is missing."
+            echo "::error::DOCKERHUB_USERNAME is missing."
             exit 1
           fi
 
           if [[ -z "$DOCKERHUB_TOKEN" ]]; then
-            echo "ERROR: DOCKERHUB_TOKEN is missing."
+            echo "::error::DOCKERHUB_TOKEN is missing."
             exit 1
           fi
 
@@ -120,8 +211,10 @@ jobs:
             --username "$DOCKERHUB_USERNAME" \
             --password-stdin
 
+          echo "Docker Hub authentication successful."
+
       # --------------------------------------------------
-      # 7. Generate immutable image tags
+      # 9. Generate immutable image tags
       # --------------------------------------------------
       - name: Generate Image Tags
         shell: bash
@@ -132,19 +225,27 @@ jobs:
           API_SHA=$(git -C source/api rev-parse HEAD)
           GATEWAY_SHA=$(git -C source/gateway rev-parse HEAD)
 
-          echo "ANGULAR_IMAGE=tutulchakma/sonalierp-ext-sol-app:${ANGULAR_SHA}" >> "$GITHUB_ENV"
-          echo "API_IMAGE=tutulchakma/sonali-api:${API_SHA}" >> "$GITHUB_ENV"
-          echo "GATEWAY_IMAGE=tutulchakma/sonali-gateway:${GATEWAY_SHA}" >> "$GITHUB_ENV"
+          ANGULAR_IMAGE="$DOCKERHUB_USERNAME/sonalierp-ext-sol-app:${ANGULAR_SHA}"
+          API_IMAGE="$DOCKERHUB_USERNAME/sonali-api:${API_SHA}"
+          GATEWAY_IMAGE="$DOCKERHUB_USERNAME/sonali-gateway:${GATEWAY_SHA}"
+
+          echo "ANGULAR_IMAGE=$ANGULAR_IMAGE" >> "$GITHUB_ENV"
+          echo "API_IMAGE=$API_IMAGE" >> "$GITHUB_ENV"
+          echo "GATEWAY_IMAGE=$GATEWAY_IMAGE" >> "$GITHUB_ENV"
 
           echo "========== SOURCE VERSIONS =========="
           echo "Angular: $ANGULAR_SHA"
           echo "API: $API_SHA"
           echo "Gateway: $GATEWAY_SHA"
 
+          echo
+          echo "========== IMAGE TAGS =========="
+          echo "Angular: $ANGULAR_IMAGE"
+          echo "API: $API_IMAGE"
+          echo "Gateway: $GATEWAY_IMAGE"
+
       # --------------------------------------------------
-      # 8. Build and push Angular
-      # Dockerfile: source/angular/Dockerfile
-      # Context:    source/angular
+      # 10. Build and push Angular
       # --------------------------------------------------
       - name: Build and Push Angular Image
         shell: bash
@@ -158,14 +259,13 @@ jobs:
             -t "$ANGULAR_IMAGE" \
             source/angular
 
+          echo
           echo "========== PUSH ANGULAR =========="
 
           docker push "$ANGULAR_IMAGE"
 
       # --------------------------------------------------
-      # 9. Build and push API
-      # Dockerfile: source/api/Dockerfile
-      # Context:    source/api
+      # 11. Build and push API
       # --------------------------------------------------
       - name: Build and Push API Image
         shell: bash
@@ -179,17 +279,13 @@ jobs:
             -t "$API_IMAGE" \
             source/api
 
+          echo
           echo "========== PUSH API =========="
 
           docker push "$API_IMAGE"
 
       # --------------------------------------------------
-      # 10. Build and push Gateway
-      # Dockerfile:
-      # source/gateway/Sonali.Gateway/Dockerfile
-      #
-      # Context:
-      # source/gateway/Sonali.Gateway
+      # 12. Build and push Gateway
       # --------------------------------------------------
       - name: Build and Push Gateway Image
         shell: bash
@@ -199,12 +295,6 @@ jobs:
           GATEWAY_CONTEXT="source/gateway/Sonali.Gateway"
           GATEWAY_DOCKERFILE="$GATEWAY_CONTEXT/Dockerfile"
 
-          if [[ ! -f "$GATEWAY_DOCKERFILE" ]]; then
-            echo "ERROR: Gateway Dockerfile not found:"
-            echo "$GATEWAY_DOCKERFILE"
-            exit 1
-          fi
-
           echo "========== BUILD GATEWAY =========="
 
           docker build \
@@ -213,37 +303,40 @@ jobs:
             -t "$GATEWAY_IMAGE" \
             "$GATEWAY_CONTEXT"
 
+          echo
           echo "========== PUSH GATEWAY =========="
 
           docker push "$GATEWAY_IMAGE"
 
       # --------------------------------------------------
-      # 11. Verify existing application deployments
+      # 13. Verify existing application workloads
       # --------------------------------------------------
-      - name: Verify Existing Deployments
+      - name: Verify Existing Workloads
         shell: bash
         run: |
           set -euo pipefail
 
-          for deployment in \
-            sonali-angular \
-            sonali-api \
-            sonali-gateway
-          do
-            echo
-            echo "Checking $deployment"
+          echo "========== APPLICATION DEPLOYMENTS =========="
 
-            kubectl get deployment "$deployment" \
-              -n "$NAMESPACE"
+          kubectl get deployments -n "$NAMESPACE"
 
-            kubectl rollout status \
-              "deployment/$deployment" \
-              -n "$NAMESPACE" \
-              --timeout=180s
-          done
+          echo
+          echo "========== APPLICATION PODS =========="
+
+          kubectl get pods -n "$NAMESPACE" -o wide
+
+          echo
+          echo "========== INFRASTRUCTURE PODS =========="
+
+          kubectl get pods -n infrastructure
+
+          echo
+          echo "========== INFRASTRUCTURE PVC =========="
+
+          kubectl get pvc -n infrastructure
 
       # --------------------------------------------------
-      # 12. Deploy new images
+      # 14. Deploy images to K3s
       # --------------------------------------------------
       - name: Deploy Images to K3s
         shell: bash
@@ -267,11 +360,14 @@ jobs:
               -o jsonpath='{.spec.template.spec.containers[0].name}')
 
             if [[ -z "$container" ]]; then
-              echo "ERROR: Container not found in $deployment"
+              echo "::error::Container not found in $deployment"
               return 1
             fi
 
             echo "Container: $container"
+
+            echo
+            echo "Updating image..."
 
             kubectl set image \
               "deployment/$deployment" \
@@ -281,20 +377,69 @@ jobs:
             echo
             echo "Waiting for rollout..."
 
-            kubectl rollout status \
-              "deployment/$deployment" \
-              -n "$NAMESPACE" \
-              --timeout=300s
+            if ! kubectl rollout status \
+                "deployment/$deployment" \
+                -n "$NAMESPACE" \
+                --timeout=300s; then
 
+              echo "::error::Deployment failed: $deployment"
+
+              echo
+              echo "========== DEPLOYMENT DETAILS =========="
+
+              kubectl describe deployment "$deployment" \
+                -n "$NAMESPACE" || true
+
+              echo
+              echo "========== APPLICATION PODS =========="
+
+              kubectl get pods -n "$NAMESPACE" -o wide || true
+
+              echo
+              echo "========== RECENT EVENTS =========="
+
+              kubectl get events \
+                -n "$NAMESPACE" \
+                --sort-by='.lastTimestamp' | tail -30 || true
+
+              return 1
+            fi
+
+            echo
             echo "SUCCESS: $deployment deployed."
           }
 
+          # Deployment order
           deploy_image sonali-angular "$ANGULAR_IMAGE"
           deploy_image sonali-api "$API_IMAGE"
           deploy_image sonali-gateway "$GATEWAY_IMAGE"
 
       # --------------------------------------------------
-      # 13. Final deployment verification
+      # 15. Final deployment verification
+      # --------------------------------------------------
+      - name: Final Deployment Verification
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "========== VERIFY APPLICATION ROLLOUTS =========="
+
+          for deployment in \
+            sonali-angular \
+            sonali-api \
+            sonali-gateway
+          do
+            kubectl rollout status \
+              "deployment/$deployment" \
+              -n "$NAMESPACE" \
+              --timeout=180s
+          done
+
+          echo
+          echo "All application rollouts completed successfully."
+
+      # --------------------------------------------------
+      # 16. Deployment summary (always execute)
       # --------------------------------------------------
       - name: Deployment Summary
         if: always()
@@ -305,22 +450,40 @@ jobs:
           echo "=========================================="
 
           echo
+          echo "Workflow result: ${{ job.status }}"
+
+          echo
           echo "========== APPLICATION DEPLOYMENTS =========="
-          kubectl get deployments -n sonali -o wide || true
+
+          kubectl get deployments \
+            -n sonali -o wide || true
 
           echo
           echo "========== APPLICATION PODS =========="
-          kubectl get pods -n sonali -o wide || true
+
+          kubectl get pods \
+            -n sonali -o wide || true
 
           echo
           echo "========== RUNNING APPLICATION IMAGES =========="
-          kubectl get deployments -n sonali \
+
+          kubectl get deployments \
+            -n sonali \
             -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{range .spec.template.spec.containers[*]}{"  "}{.name}{": "}{.image}{"\n"}{end}{end}' \
             || true
 
           echo
           echo "========== INFRASTRUCTURE (READ ONLY) =========="
-          kubectl get deployments,pods,pvc -n infrastructure || true
+
+          kubectl get deployments,pods,pvc \
+            -n infrastructure || true
 
           echo
-          echo "========== DEPLOYMENT SUMMARY COMPLETED =========="
+          echo "========== NODE STATUS =========="
+
+          kubectl get nodes -o wide || true
+
+          echo
+          echo "=========================================="
+          echo "       SUMMARY COLLECTION COMPLETED"
+          echo "=========================================="
