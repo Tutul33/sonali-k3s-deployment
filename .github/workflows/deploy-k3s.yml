@@ -17,7 +17,7 @@ concurrency:
 jobs:
   deploy:
     name: Selective Application Deployment
-    runs-on: self-hosted
+    runs-on:  [self-hosted, Linux, X64, deployment]
 
     env:
       KUBECONFIG: /home/github-runner/.kube/config
