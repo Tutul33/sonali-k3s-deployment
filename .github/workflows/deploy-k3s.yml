@@ -416,5 +416,5 @@ jobs:
 
           echo
           echo "=========================================="
-          echo "       SUMMARY COMPLETED"
+          echo "       SUMMARY COMPLETED                  "
           echo "=========================================="
