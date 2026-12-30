@@ -26,7 +26,7 @@ spec:
       - env:
         - name: ASPNETCORE_ENVIRONMENT
           value: Production
-        image: tutulchakma/sonali-gateway:1.0
+        image: tutulchakma/sonali-gateway:1.0@sha256:02b1c1586e043b87365b09788d5cd11f0eb31bcde587e38a47527754b7638089
         imagePullPolicy: IfNotPresent
         name: sonali-gateway
         ports:

@@ -23,7 +23,7 @@ spec:
         app: sonali-angular
     spec:
       containers:
-      - image: tutulchakma/sonalierp-ext-sol-app:latest
+      - image: tutulchakma/sonalierp-ext-sol-app:latest@sha256:8bdce2b536b2f443a73afba209f8c26ec3d0d83ba24ca316cc26ab1dd0dcfef4
         imagePullPolicy: IfNotPresent
         livenessProbe:
           failureThreshold: 3
