@@ -73,9 +73,7 @@ jobs:
           ref: master
           token: ${{ secrets.SOURCE_REPO_TOKEN }}
           path: deployment/source/gateway
-          persist-credentials: false
-
-      
+          persist-credentials: false      
 
       # --------------------------------------------------
       # 6. Verify Docker access
@@ -361,7 +359,7 @@ jobs:
 
           echo
 
-      # --------------------------------------------------
+            # --------------------------------------------------
       # 17. Final deployment summary
       # --------------------------------------------------
       - name: Sonali ERP Deployment Summary
@@ -375,26 +373,21 @@ jobs:
 
           echo
           echo "========== APPLICATION DEPLOYMENTS =========="
-
-          kubectl get deployments \
-            -n "$NAMESPACE" 2>&1 || true
+          kubectl get deployments -n "$NAMESPACE" 2>&1 || true
 
           echo
           echo "========== APPLICATION PODS =========="
+          kubectl get pods -n "$NAMESPACE" -o wide 2>&1 || true
 
-          kubectl get pods \
-            -n "$NAMESPACE" -o wide 2>&1 || true
+          echo
+          echo "========== APPLICATION SERVICES =========="
+          kubectl get services -n "$NAMESPACE" 2>&1 || true
 
           echo
           echo "========== RUNNING APPLICATION IMAGES =========="
-
-          for deployment in \
-            sonali-angular \
-            sonali-api \
-            sonali-gateway
+          for deployment in sonali-angular sonali-api sonali-gateway
           do
-            echo "$deployment"
-
+            echo "--- $deployment ---"
             kubectl get deployment "$deployment" \
               -n "$NAMESPACE" \
               -o jsonpath='{range .spec.template.spec.containers[*]}{.name}: {.image}{"\n"}{end}' \
@@ -402,6 +395,26 @@ jobs:
           done
 
           echo
-          echo "========== INFRASTRUCTURE (READ ONLY) =========="
+          echo "========== INFRASTRUCTURE PODS (READ ONLY) =========="
+          kubectl get pods -n infrastructure -o wide 2>&1 || true
 
-          kubectl
+          echo
+          echo "========== INFRASTRUCTURE SERVICES (READ ONLY) =========="
+          kubectl get services -n infrastructure 2>&1 || true
+
+          echo
+          echo "========== INFRASTRUCTURE PVCs (READ ONLY) =========="
+          kubectl get pvc -n infrastructure 2>&1 || true
+
+          echo
+          echo "========== APPLICATION PVCs =========="
+          kubectl get pvc -n "$NAMESPACE" 2>&1 || true
+
+          echo
+          echo "========== K3S NODE STATUS =========="
+          kubectl get nodes -o wide 2>&1 || true
+
+          echo
+          echo "=========================================="
+          echo "       SUMMARY COMPLETED"
+          echo "=========================================="
