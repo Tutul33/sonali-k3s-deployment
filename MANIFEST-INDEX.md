@@ -34,3 +34,6 @@ Apply in the sequence documented in `README.md`.
 
 ## 04-reference
 - image-versions.txt
+
+## 05-ingress
+- sonali-ingress.yaml
