@@ -28,7 +28,7 @@ spec:
             name: sonali-api-config
         - secretRef:
             name: sonali-api-secret
-        image: tutulchakma/sonali-api:latest@sha256:565d27e43c3d1aaf15a2456764f831fe7f8312804a6aeecc29a8de72f78da718
+        image: tutulchakma/sonali-api:latest
         imagePullPolicy: IfNotPresent
         name: sonali-api
         ports:
