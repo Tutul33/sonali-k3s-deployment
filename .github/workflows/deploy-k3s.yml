@@ -1,12 +1,14 @@
 
-name: Deploy Sonali ERP to K3s
+name: Build and Deploy Sonali ERP to K3s
 
 on:
+  workflow_dispatch:
+
+  # This trigger runs when the deployment repository changes.
+  # Source repository pushes need a separate trigger, explained below.
   push:
     branches:
       - master
-      
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,342 +18,309 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Selective Application Deployment
-    runs-on:  [self-hosted, Linux, X64, deployment]
+  build-and-deploy:
+    name: Build Images and Deploy to K3s
+    runs-on: [self-hosted, Linux, X64, deployment]
 
     env:
       KUBECONFIG: /home/github-runner/.kube/config
       NAMESPACE: sonali
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
 
     steps:
-
-      # =====================================================
-      # 1. CHECKOUT REPOSITORY
-      # =====================================================
-
-      - name: Checkout Repository
+      # --------------------------------------------------
+      # 1. Checkout deployment repository
+      # --------------------------------------------------
+      - name: Checkout Deployment Repository
         uses: actions/checkout@v4
 
+      # --------------------------------------------------
+      # 2. Checkout Angular source
+      # --------------------------------------------------
+      - name: Checkout Angular Repository
+        uses: actions/checkout@v4
+        with:
+          repository: Tutul33/DemoFrontEnd
+          ref: KubeDeployWeb
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          path: source/angular
+          persist-credentials: false
 
-      # =====================================================
-      # 2. VERIFY KUBERNETES CONNECTION
-      # =====================================================
+      # --------------------------------------------------
+      # 3. Checkout API source
+      # --------------------------------------------------
+      - name: Checkout API Repository
+        uses: actions/checkout@v4
+        with:
+          repository: Tutul33/DemoAPI
+          ref: KubeDeploymentAPI
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          path: source/api
+          persist-credentials: false
 
-      - name: Verify Kubernetes Connection
+      # --------------------------------------------------
+      # 4. Checkout Gateway source
+      # --------------------------------------------------
+      - name: Checkout Gateway Repository
+        uses: actions/checkout@v4
+        with:
+          repository: Tutul33/Sonali.Gateway
+          ref: master
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          path: source/gateway
+          persist-credentials: false
+
+      # --------------------------------------------------
+      # 5. Verify build environment
+      # --------------------------------------------------
+      - name: Verify Docker and Kubernetes
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "========== KUBERNETES CONNECTION =========="
-
-          kubectl cluster-info
+          echo "========== DOCKER =========="
+          docker version
+          docker info
 
           echo
-          echo "========== KUBERNETES NODES =========="
-
+          echo "========== KUBERNETES =========="
+          kubectl cluster-info
           kubectl get nodes -o wide
 
           echo
-          echo "========== VERIFY NODE READINESS =========="
-
-          kubectl wait \
-            --for=condition=Ready \
-            nodes \
-            --all \
-            --timeout=120s
-
-
-      # =====================================================
-      # 3. VERIFY REQUIRED NAMESPACES
-      # =====================================================
-
-      - name: Verify Required Namespaces
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "========== VERIFY REQUIRED NAMESPACES =========="
-
-          for namespace in infrastructure sonali; do
-
-            if kubectl get namespace "$namespace" >/dev/null 2>&1; then
-              echo "SUCCESS: Namespace '$namespace' exists."
-            else
-              echo "ERROR: Required namespace '$namespace' does not exist."
-              exit 1
-            fi
-
-          done
+          echo "========== REQUIRED NAMESPACES =========="
+          kubectl get namespace infrastructure
+          kubectl get namespace sonali
 
           echo
-          echo "Namespace validation completed."
+          echo "========== EXISTING DEPLOYMENTS =========="
+          kubectl get deployments -n sonali
 
+      # --------------------------------------------------
+      # 6. Verify Docker Hub credentials
+      # --------------------------------------------------
+      - name: Login to Docker Hub
+        shell: bash
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
 
-      # =====================================================
-      # 4. VERIFY EXISTING APPLICATION DEPLOYMENTS
-      # =====================================================
+          if [[ -z "$DOCKERHUB_USERNAME" ]]; then
+            echo "ERROR: DOCKERHUB_USERNAME is missing."
+            exit 1
+          fi
 
-      - name: Verify Existing Application Deployments
+          if [[ -z "$DOCKERHUB_TOKEN" ]]; then
+            echo "ERROR: DOCKERHUB_TOKEN is missing."
+            exit 1
+          fi
+
+          echo "$DOCKERHUB_TOKEN" | docker login \
+            --username "$DOCKERHUB_USERNAME" \
+            --password-stdin
+
+      # --------------------------------------------------
+      # 7. Generate immutable image tags
+      # --------------------------------------------------
+      - name: Generate Image Tags
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "========== VERIFY APPLICATION DEPLOYMENTS =========="
+          ANGULAR_SHA=$(git -C source/angular rev-parse HEAD)
+          API_SHA=$(git -C source/api rev-parse HEAD)
+          GATEWAY_SHA=$(git -C source/gateway rev-parse HEAD)
+
+          echo "ANGULAR_IMAGE=tutulchakma/sonalierp-ext-sol-app:${ANGULAR_SHA}" >> "$GITHUB_ENV"
+          echo "API_IMAGE=tutulchakma/sonali-api:${API_SHA}" >> "$GITHUB_ENV"
+          echo "GATEWAY_IMAGE=tutulchakma/sonali-gateway:${GATEWAY_SHA}" >> "$GITHUB_ENV"
+
+          echo "========== SOURCE VERSIONS =========="
+          echo "Angular: $ANGULAR_SHA"
+          echo "API: $API_SHA"
+          echo "Gateway: $GATEWAY_SHA"
+
+      # --------------------------------------------------
+      # 8. Build and push Angular
+      # Dockerfile: source/angular/Dockerfile
+      # Context:    source/angular
+      # --------------------------------------------------
+      - name: Build and Push Angular Image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "========== BUILD ANGULAR =========="
+
+          docker build \
+            --pull \
+            -t "$ANGULAR_IMAGE" \
+            source/angular
+
+          echo "========== PUSH ANGULAR =========="
+
+          docker push "$ANGULAR_IMAGE"
+
+      # --------------------------------------------------
+      # 9. Build and push API
+      # Dockerfile: source/api/Dockerfile
+      # Context:    source/api
+      # --------------------------------------------------
+      - name: Build and Push API Image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "========== BUILD API =========="
+
+          docker build \
+            --pull \
+            -t "$API_IMAGE" \
+            source/api
+
+          echo "========== PUSH API =========="
+
+          docker push "$API_IMAGE"
+
+      # --------------------------------------------------
+      # 10. Build and push Gateway
+      # Dockerfile:
+      # source/gateway/Sonali.Gateway/Dockerfile
+      #
+      # Context:
+      # source/gateway/Sonali.Gateway
+      # --------------------------------------------------
+      - name: Build and Push Gateway Image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          GATEWAY_CONTEXT="source/gateway/Sonali.Gateway"
+          GATEWAY_DOCKERFILE="$GATEWAY_CONTEXT/Dockerfile"
+
+          if [[ ! -f "$GATEWAY_DOCKERFILE" ]]; then
+            echo "ERROR: Gateway Dockerfile not found:"
+            echo "$GATEWAY_DOCKERFILE"
+            exit 1
+          fi
+
+          echo "========== BUILD GATEWAY =========="
+
+          docker build \
+            --pull \
+            -f "$GATEWAY_DOCKERFILE" \
+            -t "$GATEWAY_IMAGE" \
+            "$GATEWAY_CONTEXT"
+
+          echo "========== PUSH GATEWAY =========="
+
+          docker push "$GATEWAY_IMAGE"
+
+      # --------------------------------------------------
+      # 11. Verify existing application deployments
+      # --------------------------------------------------
+      - name: Verify Existing Deployments
+        shell: bash
+        run: |
+          set -euo pipefail
 
           for deployment in \
             sonali-angular \
             sonali-api \
             sonali-gateway
           do
-
             echo
-            echo "Checking deployment: $deployment"
+            echo "Checking $deployment"
 
             kubectl get deployment "$deployment" \
               -n "$NAMESPACE"
 
-            echo "Checking existing rollout health..."
-
             kubectl rollout status \
               "deployment/$deployment" \
               -n "$NAMESPACE" \
               --timeout=180s
-
           done
 
-          echo
-          echo "All existing application deployments are healthy."
-
-
-      # =====================================================
-      # 5. VALIDATE ALL APPLICATION MANIFESTS
-      # =====================================================
-
-      - name: Validate Application Manifests
+      # --------------------------------------------------
+      # 12. Deploy new images
+      # --------------------------------------------------
+      - name: Deploy Images to K3s
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "========== VALIDATE APPLICATION MANIFESTS =========="
-
-          files=(
-            03-application/sonali-angular-config.yaml
-            03-application/sonali-angular-service.yaml
-            03-application/sonali-angular-deployment.yaml
-            03-application/sonali-api-config.yaml
-            03-application/sonali-api-service.yaml
-            03-application/sonali-api-deployment.yaml
-            03-application/sonali-gateway-service.yaml
-            03-application/sonali-gateway-deployment.yaml
-          )
-
-          for file in "${files[@]}"; do
-
-            if [[ ! -f "$file" ]]; then
-              echo "ERROR: Manifest not found: $file"
-              exit 1
-            fi
-
-            echo
-            echo "Validating: $file"
-
-            kubectl apply \
-              --dry-run=server \
-              -f "$file"
-
-          done
-
-          echo
-          echo "All eight application manifests are valid."
-
-
-      # =====================================================
-      # 6. COMPARE IMAGES AND DEPLOY ONLY CHANGED IMAGES
-      # =====================================================
-
-      - name: Compare Images and Deploy Changed Applications
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "========== IMAGE COMPARISON =========="
-
-          declare -A deployment_status
-
-          deploy_application() {
-
+          deploy_image() {
             local deployment="$1"
-            local manifest="$2"
+            local image="$2"
 
             echo
-            echo "============================================"
-            echo "APPLICATION: $deployment"
-            echo "MANIFEST: $manifest"
-            echo "============================================"
+            echo "=========================================="
+            echo "DEPLOYMENT: $deployment"
+            echo "NEW IMAGE: $image"
+            echo "=========================================="
 
-            # Extract desired container names and images
-            mapfile -t desired_containers < <(
-              kubectl create \
-                --dry-run=client \
-                -f "$manifest" \
-                -o jsonpath='{range .spec.template.spec.containers[*]}{.name}{"="}{.image}{"\n"}{end}'
-            )
+            local container
 
-            if [[ ${#desired_containers[@]} -eq 0 ]]; then
-              echo "ERROR: No containers found in $manifest"
+            container=$(kubectl get deployment "$deployment" \
+              -n "$NAMESPACE" \
+              -o jsonpath='{.spec.template.spec.containers[0].name}')
+
+            if [[ -z "$container" ]]; then
+              echo "ERROR: Container not found in $deployment"
               return 1
             fi
 
-            local image_args=()
-            local changed=0
-
-            for item in "${desired_containers[@]}"; do
-
-              local container="${item%%=*}"
-              local desired_image="${item#*=}"
-
-              if [[ -z "$container" || -z "$desired_image" || "$item" != *"="* ]]; then
-                echo "ERROR: Invalid container image definition: $item"
-                return 1
-              fi
-
-              # Get the current live image from Kubernetes
-              local live_image
-
-              live_image=$(kubectl get deployment "$deployment" \
-                -n "$NAMESPACE" \
-                -o "jsonpath={.spec.template.spec.containers[?(@.name==\"${container}\")].image}")
-
-              if [[ -z "$live_image" ]]; then
-                echo "ERROR: Container '$container' not found in live deployment."
-                return 1
-              fi
-
-              echo
-              echo "Container: $container"
-              echo "Git Image:  $desired_image"
-              echo "Live Image: $live_image"
-
-              if [[ "$desired_image" != "$live_image" ]]; then
-
-                echo "RESULT: IMAGE CHANGED"
-
-                image_args+=("$container=$desired_image")
-                changed=1
-
-              else
-
-                echo "RESULT: IMAGE UNCHANGED"
-
-              fi
-
-            done
-
-            # Skip deployment if all images are unchanged
-            if [[ "$changed" -eq 0 ]]; then
-
-              echo
-              echo "SKIPPING: No image changes detected."
-
-              deployment_status["$deployment"]="SKIPPED - IMAGE UNCHANGED"
-
-              return 0
-
-            fi
-
-            # Update only the changed container image fields
-            echo
-            echo "========== UPDATE APPLICATION IMAGE =========="
+            echo "Container: $container"
 
             kubectl set image \
               "deployment/$deployment" \
-              -n "$NAMESPACE" \
-              "${image_args[@]}"
+              "$container=$image" \
+              -n "$NAMESPACE"
 
-            # Wait for the new rollout
             echo
-            echo "========== WAIT FOR ROLLOUT =========="
+            echo "Waiting for rollout..."
 
             kubectl rollout status \
               "deployment/$deployment" \
               -n "$NAMESPACE" \
-              --timeout=180s
+              --timeout=300s
 
-            deployment_status["$deployment"]="DEPLOYED - IMAGE CHANGED"
-
-            echo
-            echo "SUCCESS: $deployment deployed successfully."
-
+            echo "SUCCESS: $deployment deployed."
           }
 
-          # Deploy Angular only if its image changed
-          deploy_application \
-            sonali-angular \
-            03-application/sonali-angular-deployment.yaml
+          deploy_image sonali-angular "$ANGULAR_IMAGE"
+          deploy_image sonali-api "$API_IMAGE"
+          deploy_image sonali-gateway "$GATEWAY_IMAGE"
 
-          # Deploy API only if its image changed
-          deploy_application \
-            sonali-api \
-            03-application/sonali-api-deployment.yaml
-
-          # Deploy Gateway only if its image changed
-          deploy_application \
-            sonali-gateway \
-            03-application/sonali-gateway-deployment.yaml
-
-          # Save deployment results for the summary step
-          {
-            echo "ANGULAR_STATUS=${deployment_status[sonali-angular]}"
-            echo "API_STATUS=${deployment_status[sonali-api]}"
-            echo "GATEWAY_STATUS=${deployment_status[sonali-gateway]}"
-          } >> "$GITHUB_ENV"
-
-
-      # =====================================================
-      # 7. DEPLOYMENT SUMMARY
-      # =====================================================
-
+      # --------------------------------------------------
+      # 13. Final deployment verification
+      # --------------------------------------------------
       - name: Deployment Summary
         if: always()
         shell: bash
         run: |
-          echo "============================================"
+          echo "=========================================="
           echo "       SONALI ERP DEPLOYMENT SUMMARY"
-          echo "============================================"
+          echo "=========================================="
 
           echo
           echo "========== APPLICATION DEPLOYMENTS =========="
-
-          kubectl get deployments \
-            -n sonali \
-            -o wide || true
+          kubectl get deployments -n sonali -o wide || true
 
           echo
           echo "========== APPLICATION PODS =========="
-
-          kubectl get pods \
-            -n sonali \
-            -o wide || true
+          kubectl get pods -n sonali -o wide || true
 
           echo
-          echo "========== APPLICATION SERVICES =========="
-
-          kubectl get services \
-            -n sonali || true
-
-          echo
-          echo "========== DEPLOYMENT RESULT =========="
-
-          echo "Angular: ${ANGULAR_STATUS:-NOT COMPLETED}"
-          echo "API: ${API_STATUS:-NOT COMPLETED}"
-          echo "Gateway: ${GATEWAY_STATUS:-NOT COMPLETED}"
+          echo "========== RUNNING APPLICATION IMAGES =========="
+          kubectl get deployments -n sonali \
+            -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{range .spec.template.spec.containers[*]}{"  "}{.name}{": "}{.image}{"\n"}{end}{end}' \
+            || true
 
           echo
-          echo "========== INFRASTRUCTURE STATUS =========="
-
-          kubectl get deployments,pods,pvc \
-            -n infrastructure || true
+          echo "========== INFRASTRUCTURE (READ ONLY) =========="
+          kubectl get deployments,pods,pvc -n infrastructure || true
 
           echo
-          echo "========== SUMMARY COMPLETED =========="
+          echo "========== DEPLOYMENT SUMMARY COMPLETED =========="
