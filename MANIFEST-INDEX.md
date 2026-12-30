@@ -38,3 +38,4 @@ Apply in the sequence documented in `README.md`.
 ## 05-ingress
 - sonali-ingress.yaml
 - Ingress Deploy
+- Deploy 2
