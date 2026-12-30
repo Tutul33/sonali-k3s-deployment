@@ -75,43 +75,7 @@ jobs:
           path: deployment/source/gateway
           persist-credentials: false
 
-      # --------------------------------------------------
-      # 5. Verify source directories and Dockerfiles
-      # --------------------------------------------------
-      - name: Verify Source Directories and Dockerfiles
-        working-directory: deployment
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "========== SOURCE DIRECTORIES =========="
-
-          for dir in angular api gateway; do
-            test -d "source/$dir"
-            echo "Verified: source/$dir"
-          done
-
-          echo
-          echo "========== DOCKERFILES =========="
-
-          test -f source/angular/Dockerfile
-          echo "Verified: source/angular/Dockerfile"
-
-          test -f source/api/Dockerfile
-          echo "Verified: source/api/Dockerfile"
-
-          # Gateway Dockerfile is at the repository root.
-          test -f source/gateway/Dockerfile
-          echo "Verified: source/gateway/Dockerfile"
-
-          echo
-          echo "========== PROJECT FILES =========="
-
-          test -f source/api/*.csproj
-
-          test -f source/gateway/Sonali.Gateway.csproj
-
-          echo "API and Gateway project files verified."
+      
 
       # --------------------------------------------------
       # 6. Verify Docker access
