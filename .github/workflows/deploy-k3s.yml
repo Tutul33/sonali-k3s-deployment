@@ -123,6 +123,8 @@ jobs:
           set -euo pipefail
 
           echo "========== DOCKER =========="
+          whoami
+          id
           docker version
           docker info
 
