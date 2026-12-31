@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sql03-headless
+  namespace: infrastructure
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: sql03
+  ports:
+    - name: sql
+      port: 1433
+      targetPort: 1433
+    - name: ag
+      port: 5022
+      targetPort: 5022

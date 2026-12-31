@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sql03-ag
+  namespace: infrastructure
+spec:
+  type: ClusterIP
+  selector:
+    app: sql03
+  ports:
+    - name: ag
+      port: 5022
+      targetPort: 5022
+      protocol: TCP

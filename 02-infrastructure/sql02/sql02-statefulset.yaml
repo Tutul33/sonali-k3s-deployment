@@ -1,0 +1,86 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sql02
+  namespace: infrastructure
+spec:
+  serviceName: sql02-headless
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: sql02
+
+  template:
+    metadata:
+      labels:
+        app: sql02
+
+    spec:
+      terminationGracePeriodSeconds: 60
+
+      containers:
+        - name: sqlserver
+
+          image: mcr.microsoft.com/mssql/server:2022-latest
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: sql
+              containerPort: 1433
+              protocol: TCP
+
+            - name: ag
+              containerPort: 5022
+              protocol: TCP
+
+          env:
+            - name: ACCEPT_EULA
+              value: "Y"
+
+            - name: MSSQL_PID
+              value: Developer
+
+            - name: MSSQL_SA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sqlserver-secret
+                  key: MSSQL_SA_PASSWORD
+
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+
+          startupProbe:
+            tcpSocket:
+              port: 1433
+            failureThreshold: 30
+            periodSeconds: 10
+
+          readinessProbe:
+            tcpSocket:
+              port: 1433
+            periodSeconds: 10
+            failureThreshold: 3
+
+          volumeMounts:
+            - name: sql02-data
+              mountPath: /var/opt/mssql
+
+            - name: sql02-hadr-config
+              mountPath: /var/opt/mssql/mssql.conf
+              subPath: mssql.conf
+              readOnly: true
+
+      volumes:
+        - name: sql02-data
+          persistentVolumeClaim:
+            claimName: sql02-data-pvc
+
+        - name: sql02-hadr-config
+          configMap:
+            name: sql02-hadr-config
